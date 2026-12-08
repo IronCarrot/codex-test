@@ -1,8 +1,12 @@
 import { summarizeDurations } from "./timings.mjs";
 
-// Collectors use null for a missing reading and a number for a measured duration.
+// CSV collectors can send numeric text. Missing readings still use null.
 export function readSeconds(raw) {
-  return Number.isFinite(raw) && raw >= 0 ? raw : null;
+  if (raw == null || (typeof raw !== "string" && typeof raw !== "number")) {
+    return null;
+  }
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
 export function normalizeBuild(record) {
@@ -16,11 +20,8 @@ export function normalizeBuild(record) {
 }
 
 export function selectBuilds(rows, options = {}) {
-  return rows.filter(row => {
-    const matchesBranch = !options.branch || row.branch === options.branch;
-    const matchesStatus = !options.status || row.status === options.status;
-    return matchesBranch && matchesStatus;
-  });
+  const { branch, status, includeCached = true, includeMissing = true } = options;
+  return rows.filter(row => (!branch || row.branch === branch) && (!status || row.status === status) && (includeCached || row.seconds !== 0) && row.seconds !== null || includeMissing && row.seconds === null);
 }
 
 function groupByBranch(rows) {
@@ -101,7 +102,13 @@ function writeSummaryRows(report) {
 function writeBuildRows(rows) {
   const lines = [joinCells(columns.map(column => column.header))];
   for (const row of rows) {
-    const cells = columns.map(column => column.value(row));
+    const cells = columns.map(column => {
+      const value = column.value(row);
+      if (column.header === "seconds") {
+        return value ? value.toFixed(1) : "";
+      }
+      return value;
+    });
     lines.push(joinCells(cells));
   }
   return lines;

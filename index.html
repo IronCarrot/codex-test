@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>构建耗时 · Codex Remote</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --page: #faf9f5; --ink: #202d28; --muted: #56665d; --line: #c7d0c8;
+      --accent: #12664e; --track: #e1e8df; --rule: #9bad9f;
+      background: var(--page); color: var(--ink);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #18211d; --ink: #eaf1e9; --muted: #b0c0b5; --line: #44564b;
+        --accent: #80d4a8; --track: #2d4035; --rule: #60796a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100%, 47rem); margin: auto; padding: clamp(1.25rem, 5vw, 4rem); }
+    h1, h2, p, dl, dd, ul { margin: 0; }
+    header { border-top: 3px solid var(--accent); padding-top: 1rem; }
+    header p, dt, footer, legend { color: var(--muted); }
+    header p, dt, legend { font-size: .875rem; }
+    h1 { font-size: clamp(2rem, 6vw, 3.75rem); letter-spacing: -.04em; margin: .35rem 0 1.4rem; }
+    fieldset { display: flex; flex-wrap: wrap; gap: .5rem; border: 0; padding: 0; margin: 0; }
+    legend { padding: 0; margin-bottom: .3rem; }
+    label { display: inline-flex; align-items: center; min-height: 44px; gap: .55rem; padding: .4rem .9rem; border: 1px solid var(--line); border-radius: .45rem; cursor: pointer; }
+    label:has(:checked) { color: var(--accent); border-color: var(--accent); }
+    input { accent-color: var(--accent); margin: 0; }
+    .actions { display: flex; align-items: end; flex-wrap: wrap; gap: .7rem 1.5rem; }
+    .branch-picker { display: grid; gap: .3rem; color: var(--muted); font-size: .875rem; }
+    select, button { font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: .45rem; }
+    select { padding: .35rem .6rem; min-height: 44px; }
+    button { padding: .4rem .75rem; min-height: 44px; cursor: pointer; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    .section-head h2 { margin: 0; }
+    dl { display: flex; flex-wrap: wrap; gap: 1rem 3.5rem; border-block: 1px solid var(--rule); margin: 1.4rem 0; padding: 1.1rem 0; }
+    dd { display: flex; align-items: baseline; gap: .35rem; font-variant-numeric: tabular-nums; }
+    output { font-size: clamp(1.85rem, 5vw, 2.8rem); font-weight: 600; line-height: 1.3; }
+    h2 { font-size: 1.05rem; font-weight: 600; margin-bottom: .7rem; }
+    ul { list-style: none; padding: 0; }
+    li { display: grid; grid-template-columns: 4.4rem minmax(1rem, 1fr) 5.7rem; align-items: center; gap: .65rem; min-height: 3rem; font-variant-numeric: tabular-nums; }
+    .branch { display: block; color: var(--muted); font-size: .8rem; }
+    .track { height: .55rem; background: var(--track); border-radius: 1rem; }
+    .bar { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+    .zero .bar { width: .55rem; border-radius: 50%; outline: 1px solid var(--page); }
+    .excluded .bar { background: var(--muted); }
+    .value { text-align: right; font-size: .87rem; }
+    .missing .value, .excluded .value { color: var(--muted); }
+    footer { margin-top: 1.15rem; padding-top: .8rem; border-top: 1px solid var(--line); font-size: .875rem; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><p>Codex Remote · 演示数据</p><h1>构建耗时</h1></header>
+    <div class="actions">
+      <fieldset>
+        <legend>统计方式</legend>
+        <label><input type="radio" name="mode" value="before">修复前</label>
+        <label><input type="radio" name="mode" value="after" checked>修复后</label>
+      </fieldset>
+      <div class="branch-picker">
+        <span id="branch-label">分支</span>
+        <select id="branch-filter" aria-labelledby="branch-label"><option value="">全部分支</option></select>
+      </div>
+    </div>
+    <dl aria-live="polite">
+      <div><dt>平均耗时</dt><dd><output id="average"></output> 秒</dd></div>
+      <div><dt>计入的构建</dt><dd><output id="count"></output><span id="total"></span></dd></div>
+    </dl>
+    <section aria-labelledby="runs-title">
+      <div class="section-head"><h2 id="runs-title">单次构建耗时</h2><button id="download" type="button">导出 CSV</button></div>
+      <ul id="runs"></ul>
+      <template id="run-row">
+        <li><span><span class="name"></span><small class="branch"></small></span><span class="track" aria-hidden="true"><span class="bar"></span></span><span class="value"></span></li>
+      </template>
+    </section>
+    <footer>#103 命中缓存，耗时记为 0 秒。#104 缺少记录。</footer>
+  </main>
+  <script type="module">
+    import { builds } from "./demo-builds.mjs";
+    import { makeReport, toCsv } from "./report.mjs";
+
+    const branchFilter = document.getElementById("branch-filter");
+    for (const name of new Set(builds.map(build => build.branch))) {
+      branchFilter.add(new Option(name, name));
+    }
+    const all = makeReport(builds);
+    const longest = Math.max(0, ...all.rows.map(row => row.seconds).filter(Number.isFinite));
+    const list = document.getElementById("runs");
+    const template = document.getElementById("run-row");
+
+    function selectedReport() {
+      return makeReport(builds, { branch: branchFilter.value });
+    }
+
+    function render() {
+      const before = document.querySelector('input[name="mode"]:checked').value === "before";
+      const report = selectedReport();
+      const summary = before
+        ? makeReport(builds, { branch: branchFilter.value, includeCached: false }).summary
+        : report.summary;
+      document.getElementById("total").textContent = "/ " + report.rows.length;
+      document.getElementById("average").textContent = summary.average ?? "—";
+      document.getElementById("count").textContent = summary.count;
+      list.replaceChildren();
+
+      for (const build of report.rows) {
+        const row = template.content.firstElementChild.cloneNode(true);
+        row.querySelector(".name").textContent = "#" + build.id;
+        row.querySelector(".branch").textContent = build.branch;
+        const value = row.querySelector(".value");
+        const bar = row.querySelector(".bar");
+        if (build.seconds === null) {
+          row.classList.add("missing");
+          value.textContent = "无记录";
+          bar.hidden = true;
+          bar.style.width = "0";
+        } else if (build.seconds === 0) {
+          row.classList.add("zero");
+          row.classList.toggle("excluded", before);
+          value.textContent = before ? "0 秒 · 排除" : "0 秒 · 计入";
+        } else {
+          value.textContent = build.seconds + " 秒";
+          bar.style.width = (build.seconds / longest) * 100 + "%";
+        }
+        list.append(row);
+      }
+    }
+
+    document.querySelector("fieldset").addEventListener("change", render);
+    branchFilter.addEventListener("change", render);
+    document.getElementById("download").addEventListener("click", () => {
+      const blob = new Blob([toCsv(selectedReport())], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "build-times.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    render();
+  </script>
+</body>
+</html>
